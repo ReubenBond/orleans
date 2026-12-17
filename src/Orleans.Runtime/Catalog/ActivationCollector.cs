@@ -981,6 +981,7 @@ namespace Orleans.Runtime
                     if (_state is CollectionRegistrationState.Retired
                         || (_state is CollectionRegistrationState.Scheduled && (!advanceOnly || _bucket!.Ticket <= bucket.Ticket)))
                     {
+                        bucket.TryCloseIfEmpty();
                         return false;
                     }
 
@@ -1021,6 +1022,7 @@ namespace Orleans.Runtime
                 {
                     if (_state is not CollectionRegistrationState.Scheduled)
                     {
+                        bucket.TryCloseIfEmpty();
                         return false;
                     }
 
@@ -1134,6 +1136,7 @@ namespace Orleans.Runtime
                 {
                     if (_state is not CollectionRegistrationState.Claimed || !ReferenceEquals(_bucket, sourceBucket))
                     {
+                        bucket.TryCloseIfEmpty();
                         return false;
                     }
 
@@ -1215,9 +1218,22 @@ namespace Orleans.Runtime
 
             private void ReleaseMembership()
             {
-                // A racing adder either reserves the open bucket first or retries in a new one.
                 var remaining = Interlocked.Decrement(ref _membership);
-                if (remaining == Closed || (remaining == 0 && Interlocked.CompareExchange(ref _membership, Closed, 0) == 0))
+                if (remaining == Closed)
+                {
+                    _owner.RemoveClosedBucket(_ticket, this);
+                }
+                else if (remaining == 0)
+                {
+                    TryCloseIfEmpty();
+                }
+            }
+
+            public void TryCloseIfEmpty()
+            {
+                // A registration can reject a newly indexed bucket before TryAdd reserves membership.
+                // A racing adder either reserves the open bucket first or retries in a new one.
+                if (Interlocked.CompareExchange(ref _membership, Closed, 0) == 0)
                 {
                     _owner.RemoveClosedBucket(_ticket, this);
                 }
